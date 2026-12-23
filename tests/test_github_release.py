@@ -8,6 +8,9 @@ upload_asset correctly massages the `upload_url` template into a real URL.
 
 from __future__ import annotations
 
+import http.client
+import urllib.request
+
 import pytest
 
 import github_release
@@ -159,3 +162,69 @@ def test_release_error_carries_status_field():
 def test_release_error_status_optional():
     e = ReleaseError("transport failed")
     assert e.status is None
+
+
+# --------------------------------------------------------------------------
+# _request
+# --------------------------------------------------------------------------
+
+
+class _Response:
+    def __init__(self, result):
+        self.result = result
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self):
+        if isinstance(self.result, Exception):
+            raise self.result
+        return self.result
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        http.client.RemoteDisconnected("closed"),
+        ConnectionResetError("reset"),
+        TimeoutError("timed out"),
+    ],
+)
+def test_connection_failures_become_release_errors(monkeypatch, error):
+    """The entrypoint only catches ReleaseError, after the FTP upload is done."""
+
+    def fake_urlopen(req, timeout):
+        raise error
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    with pytest.raises(ReleaseError):
+        github_release._request("https://example.com", "tok")
+
+
+@pytest.mark.parametrize("result", [http.client.IncompleteRead(b"{"), b"<html>"])
+def test_bad_answers_become_release_errors(monkeypatch, result):
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout: _Response(result))
+    with pytest.raises(ReleaseError):
+        github_release._request("https://example.com", "tok")
+
+
+@pytest.mark.parametrize(("body", "expected"), [(b"", {}), (b'{"id": 1}', {"id": 1})])
+def test_good_answers_are_parsed(monkeypatch, body, expected):
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout: _Response(body))
+    assert github_release._request("https://example.com", "tok") == expected
+
+
+def test_uploads_get_more_time(monkeypatch):
+    timeouts = []
+
+    def fake_urlopen(req, timeout):
+        timeouts.append(timeout)
+        return _Response(b"")
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    github_release._request("https://example.com", "tok")
+    github_release._request("https://example.com", "tok", data=b"file", method="POST")
+    assert timeouts == [github_release.TIMEOUT, github_release.UPLOAD_TIMEOUT]

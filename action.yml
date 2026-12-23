@@ -1,5 +1,5 @@
 name: 'Aminet Release'
-description: 'Validate and upload a pre-built Aminet package, attach to a matching GitHub Release.'
+description: 'Validate and upload a pre-built Aminet package, optionally attach to a matching GitHub Release.'
 author: 'Simon Dick'
 branding:
   icon: 'upload-cloud'

@@ -4,7 +4,8 @@
 # Brings up an anonymous-write pyftpdlib on localhost, runs the action's
 # entrypoint against it, and asserts that both files arrived in /new with
 # LF-only line endings on the readme. Then makes the server refuse only the
-# archive, and asserts that the action reports the failure.
+# archive, and asserts that the action reports the failure. Last, uploads with
+# values that lftp would run as commands if they were not quoted.
 #
 # Used by `make smoke` and by the ftp-smoke CI job — identical recipe in
 # both places.
@@ -34,12 +35,15 @@ FTP_PID=$!
 # Give pyftpdlib a beat to bind. Verified locally as enough.
 sleep 1
 
+SRC=tests/fixtures/smoke
+EMAIL=ci@example.com
+
 run_action() {
   env \
-    "INPUT_FILENAME=tests/fixtures/smoke/test.lha" \
-    "INPUT_README=tests/fixtures/smoke/test.readme" \
+    "INPUT_FILENAME=${SRC}/test.lha" \
+    "INPUT_README=${SRC}/test.readme" \
     "INPUT_CATEGORY=util/misc" \
-    "INPUT_UPLOADER-EMAIL=ci@example.com" \
+    "INPUT_UPLOADER-EMAIL=${EMAIL}" \
     "INPUT_FTP-HOST=localhost:${FTPPORT}" \
     "$PYTHON" action/entrypoint.py
 }
@@ -67,6 +71,21 @@ if [[ "$status" -ne 2 ]]; then
 fi
 if [[ -e "$FTPROOT/new/test.readme" ]]; then
   echo "readme was uploaded without its archive" >&2
+  exit 1
+fi
+
+# Neither the email nor a path may run a command. `!` starts a shell in lftp.
+rmdir "$FTPROOT/new/test.lha"
+SRC="$FTPROOT/a \"b\\ ;!touch \$FTPROOT_MARK; c"
+EMAIL='ci@example.com;!touch $FTPROOT_MARK;"\'
+export FTPROOT_MARK="$FTPROOT/ran-a-command"
+mkdir "$SRC"
+cp tests/fixtures/smoke/test.lha tests/fixtures/smoke/test.readme "$SRC/"
+run_action
+test -s "$FTPROOT/new/test.lha"
+test -s "$FTPROOT/new/test.readme"
+if [[ -e "$FTPROOT_MARK" ]]; then
+  echo "lftp ran a command that was part of an input" >&2
   exit 1
 fi
 
