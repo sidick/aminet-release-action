@@ -11,7 +11,7 @@ Packaging the archive is out of scope — bring your own build step.
 - **Inline PR annotations** — validation failures surface as `::error::` / `::warning::` annotations in the GitHub UI with file/line locations.
 - **Optional `inject-version`** rewrites the readme's `Version:` field from the git tag before validation.
 - **Optional `check-requires`** HTTP-HEADs file-path entries in the readme's `Requires:` field against aminet.net to catch typos and dangling references.
-- **Release asset attachment** — on tag pushes, attaches the upload file and `.readme` to the matching GitHub Release.
+- **Optional release asset attachment** — on tag pushes, attaches the upload file and `.readme` to the matching GitHub Release, if the workflow passes a `GITHUB_TOKEN`.
 
 ## Usage
 
@@ -45,6 +45,9 @@ jobs:
           # email in the readme's Uploader: field as the FTP password.
           # Pass it explicitly (e.g. from a secret) only if you want to
           # override what's in the readme.
+        env:
+          # Only needed to attach the files to the GitHub Release.
+          GITHUB_TOKEN: ${{ github.token }}
 ```
 
 ### Pull-request check (validate without uploading)
@@ -99,20 +102,20 @@ Per the wiki, upload filenames must be ≤ 30 characters and contain only `[A-Za
 
 ## GitHub Releases
 
-When the workflow that calls the action is triggered by a **tag push** (`GITHUB_REF` starts with `refs/tags/`), the action looks for a matching GitHub Release and attaches the upload file and readme to it as release assets.
+When the workflow that calls the action is triggered by a **tag push** (`GITHUB_REF` starts with `refs/tags/`) and passes a token, the action looks for a matching GitHub Release and attaches the upload file and readme to it as release assets.
 
 **Lookup order:**
 1. Tag name verbatim (e.g. `v1.0.0`).
 2. Tag name with a leading `v` stripped (e.g. `1.0.0`).
    This lets you tag with either convention; the action finds the release either way.
 
-**Required permission:** the workflow needs `contents: write` so the action's `GITHUB_TOKEN` can upload release assets. The release workflow example above sets this.
+**Required token and permission:** GitHub does not give actions the job's token by itself, so the step needs `GITHUB_TOKEN: ${{ github.token }}` in its `env:`, and the workflow needs `contents: write` so that this token can upload release assets. The release workflow example above sets both. The release must already exist: the action does not create it.
 
 **Graceful behaviour:**
 - **No matching release** → a `notice` is logged ("No GitHub Release found for tag …; skipping asset attachment"). The action still exits with the Aminet upload result; the missing release is not a failure.
 - **Asset upload fails** (transient API error, etc.) → a `warning` is logged. The action still exits successfully if the Aminet FTP upload succeeded — the release attachment is best-effort and never overrides the upload result.
 - **Not a tag push** → the release attachment step is skipped entirely. No API calls are made.
-- **`GITHUB_TOKEN` or `GITHUB_REPOSITORY` not in the environment** → a `warning` is logged and attachment is skipped.
+- **`GITHUB_TOKEN` not passed** → on a tag push, a `warning` is logged and attachment is skipped.
 
 The `release-attached` output (see below) is `true` only when both files were successfully attached.
 
