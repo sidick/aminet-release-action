@@ -32,6 +32,9 @@ def upload(
             raise UploadError(f"file does not exist: {p}")
 
     script_lines = [
+        # Without this lftp goes on after an error and returns the status of the
+        # last command, so a refused archive would look like a success.
+        "set cmd:fail-exit true",
         "set ftp:passive-mode true",
         "set net:max-retries 3",
         "set net:reconnect-interval-base 5",

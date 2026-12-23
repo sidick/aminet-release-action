@@ -3,7 +3,8 @@
 #
 # Brings up an anonymous-write pyftpdlib on localhost, runs the action's
 # entrypoint against it, and asserts that both files arrived in /new with
-# LF-only line endings on the readme.
+# LF-only line endings on the readme. Then makes the server refuse only the
+# archive, and asserts that the action reports the failure.
 #
 # Used by `make smoke` and by the ftp-smoke CI job — identical recipe in
 # both places.
@@ -33,13 +34,17 @@ FTP_PID=$!
 # Give pyftpdlib a beat to bind. Verified locally as enough.
 sleep 1
 
-env \
-  "INPUT_FILENAME=tests/fixtures/smoke/test.lha" \
-  "INPUT_README=tests/fixtures/smoke/test.readme" \
-  "INPUT_CATEGORY=util/misc" \
-  "INPUT_UPLOADER-EMAIL=ci@example.com" \
-  "INPUT_FTP-HOST=localhost:${FTPPORT}" \
-  "$PYTHON" action/entrypoint.py
+run_action() {
+  env \
+    "INPUT_FILENAME=tests/fixtures/smoke/test.lha" \
+    "INPUT_README=tests/fixtures/smoke/test.readme" \
+    "INPUT_CATEGORY=util/misc" \
+    "INPUT_UPLOADER-EMAIL=ci@example.com" \
+    "INPUT_FTP-HOST=localhost:${FTPPORT}" \
+    "$PYTHON" action/entrypoint.py
+}
+
+run_action
 
 test -s "$FTPROOT/new/test.lha"
 test -s "$FTPROOT/new/test.readme"
@@ -47,6 +52,21 @@ test -s "$FTPROOT/new/test.readme"
 # Readme on the wire must be LF-only — uploader should normalise CRLF input.
 if LC_ALL=C grep -lU $'\r' "$FTPROOT/new/test.readme" > /dev/null; then
   echo "uploaded readme contains CR — normalisation failed" >&2
+  exit 1
+fi
+
+# A directory in the archive's place makes the server refuse just that file. The
+# readme after it could still be stored, which must not hide the error.
+rm "$FTPROOT/new/test.lha" "$FTPROOT/new/test.readme"
+mkdir "$FTPROOT/new/test.lha"
+status=0
+run_action || status=$?
+if [[ "$status" -ne 2 ]]; then
+  echo "refused archive: expected exit code 2, got $status" >&2
+  exit 1
+fi
+if [[ -e "$FTPROOT/new/test.readme" ]]; then
+  echo "readme was uploaded without its archive" >&2
   exit 1
 fi
 
